@@ -14,8 +14,17 @@
     <div class="shell topbar-inner">
       <div class="wordmark"><span class="brand-mark" data-icon="city" aria-hidden="true"></span> Pixel Empire</div>
       <div class="time-controls">
-        <span class="calendar"><span data-icon="calendar" aria-hidden="true"></span><span id="month">Январь, год 1</span></span>
-        <button type="button" id="next-month" class="primary-button">Следующий месяц <span data-icon="chevron" aria-hidden="true"></span></button>
+        <div class="clock-readout">
+          <div class="calendar"><span data-icon="calendar" aria-hidden="true"></span><span id="month">Январь, год 1</span></div>
+          <div class="clock-timing"><span id="clock-state">Пауза</span><progress id="month-progress" aria-label="Прогресс текущего месяца" value="0"></progress></div>
+        </div>
+        <div class="speed-buttons" role="group" aria-label="Скорость игры">
+          <button type="button" data-speed="1" aria-pressed="true">×1</button>
+          <button type="button" data-speed="2" aria-pressed="false">×2</button>
+          <button type="button" data-speed="4" aria-pressed="false">×4</button>
+        </div>
+        <button type="button" id="next-month" class="plain-button" title="Перейти к следующему месяцу на паузе">Месяц <span data-icon="chevron" aria-hidden="true"></span></button>
+        <button type="button" id="toggle-clock" class="primary-button" aria-keyshortcuts="P"><span id="clock-icon" data-icon="play" aria-hidden="true"></span><span id="clock-action">Продолжить</span></button>
       </div>
     </div>
   </header>
@@ -43,6 +52,8 @@
           <button type="button" class="tool" data-tool="work" aria-pressed="false" tabindex="-1"><span class="tool-icon amber" data-icon="work" aria-hidden="true"></span><span><span class="tool-name">Промзона</span><small data-cost="work"></small></span><kbd aria-hidden="true">4</kbd></button>
           <button type="button" class="tool" data-tool="park" aria-pressed="false" tabindex="-1"><span class="tool-icon mint" data-icon="tree" aria-hidden="true"></span><span><span class="tool-name">Парк</span><small data-cost="park"></small></span><kbd aria-hidden="true">5</kbd></button>
           <button type="button" class="tool" data-tool="bulldoze" aria-pressed="false" tabindex="-1"><span class="tool-icon pink" data-icon="bulldoze" aria-hidden="true"></span><span class="tool-name">Снос</span><kbd aria-hidden="true">6</kbd></button>
+          <button type="button" class="tool" data-tool="market" aria-pressed="false" tabindex="-1"><span class="tool-icon amber" data-icon="market" aria-hidden="true"></span><span><span class="tool-name">Рынок</span><small data-cost="market"></small></span><kbd aria-hidden="true">7</kbd></button>
+          <button type="button" class="tool" data-tool="clinic" aria-pressed="false" tabindex="-1"><span class="tool-icon pink" data-icon="clinic" aria-hidden="true"></span><span><span class="tool-name">Клиника</span><small data-cost="clinic"></small></span><kbd aria-hidden="true">8</kbd></button>
         </div>
         <p id="tool-hint" class="tool-hint">Выберите клетку, чтобы осмотреть участок.</p>
       </section>
@@ -63,17 +74,50 @@
           </div>
         </div>
         <p id="map-instructions" class="visually-hidden">Стрелки перемещают фокус по карте. Enter или пробел применяют выбранный инструмент.</p>
-        <footer class="map-footer"><span id="map-size"></span><button type="button" id="undo" class="plain-button undo-button" disabled><span data-icon="undo" aria-hidden="true"></span> Отменить ход</button></footer>
+        <footer class="map-footer">
+          <div class="map-selection" aria-label="Выбранный участок"><p><span class="tile-coordinate" id="tile-coordinate"></span><strong id="tile-name">Выбранный участок</strong></p><p id="tile-detail"></p></div>
+          <button type="button" id="undo" class="plain-button undo-button" disabled><span data-icon="undo" aria-hidden="true"></span> Отменить ход</button>
+        </footer>
       </section>
 
       <aside class="sidebar" aria-label="Состояние города">
         <section class="panel goal-panel" aria-labelledby="goal-title">
-          <header class="panel-heading"><span data-icon="flag" aria-hidden="true"></span><h2 id="goal-title">Цель поселения</h2></header>
+          <header class="panel-heading"><span data-icon="flag" aria-hidden="true"></span><h2 id="goal-title">Развитие города</h2></header>
           <div class="goal-content">
+            <strong class="tier" id="city-tier">Поселение</strong>
             <p id="goal-description">Увеличьте население города.</p>
             <div class="goal-numbers"><strong id="goal-current">…</strong><span id="goal-target"></span></div>
             <progress id="goal-progress" aria-labelledby="goal-title" value="0"></progress>
           </div>
+        </section>
+        <section class="panel economy-panel" aria-labelledby="economy-title">
+          <header class="panel-heading"><span data-icon="coins" aria-hidden="true"></span><h2 id="economy-title">Экономика</h2></header>
+          <div class="economy-content">
+            <label for="tax-rate">Налоги</label>
+            <select id="tax-rate" aria-describedby="tax-description">
+              <option value="low">Низкие</option>
+              <option value="normal" selected>Стандартные</option>
+              <option value="high">Высокие</option>
+            </select>
+            <p id="tax-description"></p>
+          </div>
+          <dl class="district-list economy-totals">
+            <div><dt>Доходы</dt><dd id="income" class="green">…</dd></div>
+            <div><dt>Расходы</dt><dd id="expenses" class="pink">…</dd></div>
+          </dl>
+          <details class="finance-breakdown">
+            <summary>Статьи бюджета</summary>
+            <dl class="district-list">
+              <div><dt>Жители</dt><dd data-income="residents"></dd></div>
+              <div><dt>Предприятия</dt><dd data-income="businesses"></dd></div>
+              <div><dt>Рынки</dt><dd data-income="markets"></dd></div>
+              <div><dt>Ратуша</dt><dd data-expense="hall"></dd></div>
+              <div><dt>Дороги</dt><dd data-expense="roads"></dd></div>
+              <div><dt>Жильё</dt><dd data-expense="housing"></dd></div>
+              <div><dt>Промзоны</dt><dd data-expense="workplaces"></dd></div>
+              <div><dt>Услуги</dt><dd data-expense="services"></dd></div>
+            </dl>
+          </details>
         </section>
         <section class="panel district-panel" aria-labelledby="district-title">
           <header class="panel-heading"><span data-icon="city" aria-hidden="true"></span><h2 id="district-title">Инфраструктура</h2></header>
@@ -82,10 +126,6 @@
             <div><dt><span class="amber" data-icon="work" aria-hidden="true"></span> Рабочие места</dt><dd id="jobs">…</dd></div>
             <div><dt><span class="gray" data-icon="road" aria-hidden="true"></span> Дороги</dt><dd id="roads">…</dd></div>
           </dl>
-        </section>
-        <section class="panel tile-panel" aria-labelledby="tile-title">
-          <header class="panel-heading"><span data-icon="inspect" aria-hidden="true"></span><h2 id="tile-title">Участок</h2><span class="tile-coordinate" id="tile-coordinate"></span></header>
-          <div class="tile-content"><strong id="tile-name">Выберите клетку</strong><p id="tile-detail">Здесь появятся сведения об участке.</p></div>
         </section>
       </aside>
     </div>
@@ -101,10 +141,10 @@
     <ol>
       <li>Ратуша даёт первые места для жилья и работы. Проложите от неё дороги к свободным участкам.</li>
       <li>Выберите инструмент и нажмите на участок карты. Кварталам, промзонам и паркам нужна дорога в соседней клетке.</li>
-      <li>Стройте жильё и создавайте рабочие места. Парки возле домов повышают довольство жителей.</li>
-      <li>Нажмите «Следующий месяц», чтобы начислить доходы, оплатить содержание города и принять новых жителей.</li>
+      <li>Стройте жильё и создавайте рабочие места. Парки и клиники повышают довольство, а рынки дают доход.</li>
+      <li>Запустите время, чтобы каждый месяц начислять доходы, оплачивать содержание города и принимать новых жителей. На паузе можно строить, менять налоги и переходить по одному месяцу.</li>
     </ol>
-    <p>Клавиши от 1 до 6 выбирают инструмент. Стрелки перемещают выделение по карте, Enter применяет инструмент.</p>
+    <p>Клавиша P ставит игру на паузу и запускает её. Цифры от 1 до 8 выбирают инструмент. Стрелки перемещают фокус по карте, Enter применяет инструмент.</p>
     <form method="dialog"><button type="submit" class="primary-button">К карте</button></form>
   </dialog>
 

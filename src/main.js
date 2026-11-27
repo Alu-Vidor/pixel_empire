@@ -1,13 +1,24 @@
 import {
   advanceMonth, applyTool, COLS, createGame, getAction, getStats, getTile,
-  GOAL_POPULATION, restoreGame, ROWS, TOOLS,
+  FINAL_POPULATION, restoreGame, ROWS, setTaxRate, TOOLS,
 } from './simulation.js';
 import { renderMap } from './map-view.js';
 
 const storageKey = 'pixel-empire:city';
+const monthDuration = 12_000;
+const frameInterval = 1000 / 16;
 const number = new Intl.NumberFormat('ru-RU');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const months = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
   'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+const tiers = { settlement: 'Поселение', village: 'Деревня', town: 'Городок', city: 'Город' };
+const milestoneRewards = { market: 'Откроется рынок.', clinic: 'Откроется клиника.' };
+const taxLabels = { low: 'Низкие', normal: 'Стандартные', high: 'Высокие' };
+const taxHints = {
+  low: 'Меньше доходов, выше довольство и рост.',
+  normal: 'Обычные доходы, без надбавки или штрафа к довольству.',
+  high: 'Больше доходов, ниже довольство и рост.',
+};
 const toolHints = {
   inspect: 'Выберите клетку, чтобы осмотреть участок.',
   road: 'Проложите дорогу по свободной суше.',
@@ -15,10 +26,13 @@ const toolHints = {
   work: 'Промзона рядом с дорогой создаёт 18 рабочих мест.',
   park: 'Парк у дороги повышает довольство жителей ближайших домов.',
   bulldoze: 'Уберите постройку или дорогу. Последний ход можно отменить.',
+  market: 'Рынок у дороги создаёт 8 рабочих мест и получает доход от покупателей.',
+  clinic: 'Клиника у дороги создаёт 6 рабочих мест и ускоряет рост ближайших кварталов.',
 };
 const tileNames = {
   grass: 'Свободный участок', forest: 'Лес', water: 'Вода', road: 'Дорога',
   home: 'Жилой квартал', work: 'Промзона', park: 'Парк', hall: 'Ратуша',
+  market: 'Рынок', clinic: 'Клиника',
 };
 const tileDetails = {
   grass: 'Здесь можно строить.', forest: 'Строительство на этом участке уберёт деревья.',
@@ -26,6 +40,8 @@ const tileDetails = {
   home: 'До 12 жителей при доступе к дороге.', work: 'До 18 рабочих мест при доступе к дороге.',
   park: 'Повышает довольство ближайших домов при доступе к дороге.',
   hall: 'Стартовое здание. Даёт 12 мест для жилья и 12 рабочих мест.',
+  market: 'Создаёт 8 рабочих мест и приносит торговый доход при доступе к дороге.',
+  clinic: 'Создаёт 6 рабочих мест и повышает довольство ближайших домов при доступе к дороге.',
 };
 const errors = {
   water: 'Здесь вода. Выберите участок на суше.', occupied: 'Этот участок уже занят.',
@@ -38,6 +54,10 @@ const cells = $('map-cells');
 const tools = $('build-tools');
 const toolButtons = [...tools.querySelectorAll('button')];
 const layerButtons = [...document.querySelectorAll('[data-layer]')];
+const speedButtons = [...document.querySelectorAll('[data-speed]')];
+const priceLabels = [...document.querySelectorAll('[data-cost]')];
+const incomeRows = [...document.querySelectorAll('[data-income]')];
+const expenseRows = [...document.querySelectorAll('[data-expense]')];
 let game = loadGame();
 let previousGame = null;
 let tool = 'inspect';
@@ -45,6 +65,13 @@ let layer = 'terrain';
 let activeCell = hallIndex();
 let selection = pointAt(activeCell);
 let hover = null;
+let running = false;
+let speed = 1;
+let monthElapsed = 0;
+let animationElapsed = 0;
+let frameRequest = 0;
+let lastFrame = 0;
+let lastPaint = 0;
 
 function loadGame() {
   try {
@@ -118,7 +145,46 @@ function paintMap() {
     const cell = cells.children[hover.y * COLS + hover.x];
     cell.dataset.unavailable = !getAction(game, tool, hover.x, hover.y).ok;
   }
-  renderMap(map, game, { selection, hover, layer, activeTool: tool });
+  renderScene();
+}
+
+function renderScene() {
+  renderMap(map, game, {
+    selection, hover, layer, activeTool: tool,
+    animationTime: reducedMotion.matches ? 0 : animationElapsed,
+  });
+}
+
+function updateEconomy(stats) {
+  $('tax-rate').value = stats.taxRate;
+  setText('tax-description', taxHints[stats.taxRate]);
+  setText('income', signedMoney(stats.income));
+  setText('expenses', signedMoney(-stats.expenses));
+  for (const row of incomeRows) row.textContent = signedMoney(stats.incomeBreakdown[row.dataset.income]);
+  for (const row of expenseRows) row.textContent = signedMoney(-stats.expenseBreakdown[row.dataset.expense]);
+}
+
+function updateProgression(stats) {
+  const next = stats.nextMilestone;
+  const target = next?.population ?? FINAL_POPULATION;
+  setText('city-tier', tiers[stats.tier]);
+  setText('goal-current', number.format(stats.population));
+  setText('goal-target', `/ ${target} жителей`);
+  const progress = $('goal-progress');
+  progress.max = target;
+  progress.value = stats.population;
+  setText('goal-description', next
+    ? `${tiers[next.tier]} с ${next.population} жителей. ${milestoneRewards[next.unlock] ?? ''}`.trim()
+    : 'Все этапы развития пройдены. Можно продолжать строить.');
+
+  for (const label of priceLabels) {
+    const type = label.dataset.cost;
+    const { cost, unlockAt } = TOOLS[type];
+    const locked = Boolean(unlockAt) && !stats.unlocks[type];
+    label.textContent = locked ? `С ${unlockAt} жителей` : `${cost} ¤`;
+    if (unlockAt) label.closest('button').dataset.locked = locked;
+  }
+  setText('tool-hint', toolHint());
 }
 
 function updateDashboard() {
@@ -133,11 +199,8 @@ function updateDashboard() {
   setText('housing', number.format(stats.housing));
   setText('jobs', number.format(stats.jobs));
   setText('roads', number.format(stats.roads));
-  setText('goal-current', number.format(stats.population));
-  $('goal-progress').value = stats.population;
-  setText('goal-description', stats.population >= GOAL_POPULATION
-    ? 'Цель достигнута. Город может расти дальше.'
-    : `Доведите население до ${GOAL_POPULATION} жителей.`);
+  updateProgression(stats);
+  updateEconomy(stats);
   $('undo').disabled = previousGame === null;
   updateCellLabels();
   updateSelection();
@@ -156,6 +219,12 @@ function commit(nextGame, message) {
   announce(message);
 }
 
+function toolHint() {
+  const selected = toolButtons.find((button) => button.dataset.tool === tool);
+  return selected.dataset.locked === 'true'
+    ? `Откроется, когда в городе будет ${TOOLS[tool].unlockAt} жителей.` : toolHints[tool];
+}
+
 function chooseTool(button) {
   tool = button.dataset.tool;
   for (const option of toolButtons) {
@@ -163,7 +232,7 @@ function chooseTool(button) {
     option.setAttribute('aria-pressed', selected);
     option.tabIndex = selected ? 0 : -1;
   }
-  setText('tool-hint', toolHints[tool]);
+  setText('tool-hint', toolHint());
   cells.dataset.tool = tool;
   paintMap();
 }
@@ -212,7 +281,8 @@ cells.addEventListener('click', (event) => {
     paintMap();
     const tile = getTile(game, x, y);
     const label = tileNames[tile.building ?? tile.terrain];
-    announce(`${coordinate(selection)}. ${result.ok ? label : errors[result.reason] ?? 'Ход недоступен.'}`);
+    const reason = result.reason === 'locked' ? toolHint() : errors[result.reason] ?? 'Ход недоступен.';
+    announce(`${coordinate(selection)}. ${result.ok ? label : reason}`);
     return;
   }
   const message = tool === 'bulldoze' ? 'Участок освобождён.' : `${tileNames[tool]}. Потрачено ${result.cost} ¤.`;
@@ -245,28 +315,103 @@ cells.addEventListener('pointerleave', () => {
   paintMap();
 });
 
-$('next-month').addEventListener('click', () => {
+function finishMonth() {
   const nextGame = advanceMonth(game);
   const populationChange = nextGame.population - game.population;
   const residentMessage = populationChange === 0 ? 'Население без изменений.'
     : `Жители: ${populationChange > 0 ? '+' : ''}${populationChange}.`;
-  const goalMessage = game.population < GOAL_POPULATION && nextGame.population >= GOAL_POPULATION
-    ? ' Цель поселения достигнута!' : '';
-  commit(nextGame, `Месяц завершён. Баланс ${signedMoney(nextGame.budget - game.budget)}. ${residentMessage}${goalMessage}`);
+  const next = getStats(game).nextMilestone;
+  const milestone = next && nextGame.population >= next.population
+    ? ` Новый этап: ${tiers[next.tier]}. ${milestoneRewards[next.unlock] ?? ''}`.trimEnd() : '';
+  commit(nextGame, `Месяц завершён. Баланс ${signedMoney(nextGame.budget - game.budget)}. ${residentMessage}${milestone}`);
+}
+
+function paintClock() {
+  $('month-progress').value = monthElapsed;
+}
+
+function runFrame(now) {
+  // Limit a delayed frame to prevent a burst of simulation after the browser stalls.
+  const delta = Math.max(0, Math.min(now - lastFrame, 250));
+  lastFrame = now;
+  monthElapsed += delta * speed;
+  animationElapsed += delta;
+  if (monthElapsed >= monthDuration) {
+    monthElapsed -= monthDuration;
+    finishMonth();
+  }
+  if (now - lastPaint >= frameInterval) {
+    lastPaint = now;
+    paintClock();
+    if (!reducedMotion.matches) renderScene();
+  }
+  frameRequest = requestAnimationFrame(runFrame);
+}
+
+function syncClockLoop() {
+  cancelAnimationFrame(frameRequest);
+  if (!running || document.hidden) return;
+  lastFrame = performance.now();
+  frameRequest = requestAnimationFrame(runFrame);
+}
+
+function setRunning(value) {
+  running = value;
+  setText('clock-state', running ? 'Время идёт' : 'Пауза');
+  setText('clock-action', running ? 'Пауза' : 'Продолжить');
+  $('clock-icon').dataset.icon = running ? 'pause' : 'play';
+  $('next-month').disabled = running;
+  paintClock();
+  renderScene();
+  syncClockLoop();
+}
+
+function toggleClock() {
+  setRunning(!running);
+  announce(running ? 'Время запущено.' : 'Пауза. Можно строить и менять налоги.');
+}
+
+$('toggle-clock').addEventListener('click', toggleClock);
+document.addEventListener('visibilitychange', syncClockLoop);
+reducedMotion.addEventListener('change', renderScene);
+$('next-month').addEventListener('click', () => {
+  if (running) return;
+  monthElapsed = 0;
+  finishMonth();
+  paintClock();
+});
+
+for (const button of speedButtons) {
+  button.addEventListener('click', () => {
+    speed = Number(button.dataset.speed);
+    for (const option of speedButtons) option.setAttribute('aria-pressed', option === button);
+  });
+}
+
+$('tax-rate').addEventListener('change', (event) => {
+  const rate = event.target.value;
+  const nextGame = setTaxRate(game, rate);
+  if (nextGame !== game) commit(nextGame, `Уровень налогов: ${taxLabels[rate].toLowerCase()}.`);
 });
 
 $('undo').addEventListener('click', () => {
   if (!previousGame) return;
+  if (game.month !== previousGame.month) monthElapsed = 0;
   game = previousGame;
   previousGame = null;
+  setRunning(false);
   saveGame();
   updateDashboard();
-  $('next-month').focus();
+  $('toggle-clock').focus();
   announce('Последний ход отменён.');
 });
 
-$('show-help').addEventListener('click', () => $('help-dialog').showModal());
+$('show-help').addEventListener('click', () => {
+  setRunning(false);
+  $('help-dialog').showModal();
+});
 $('show-reset').addEventListener('click', () => {
+  setRunning(false);
   $('reset-dialog').returnValue = '';
   $('reset-dialog').showModal();
 });
@@ -274,6 +419,9 @@ $('reset-dialog').addEventListener('close', (event) => {
   if (event.target.returnValue !== 'reset') return;
   game = createGame();
   previousGame = null;
+  monthElapsed = 0;
+  animationElapsed = 0;
+  paintClock();
   selectCell(hallIndex());
   selection = pointAt(activeCell);
   chooseTool(toolButtons[0]);
@@ -283,21 +431,22 @@ $('reset-dialog').addEventListener('close', (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
-  if (!/^[1-6]$/.test(event.key) || event.ctrlKey || event.altKey || event.metaKey || event.repeat ||
-      document.querySelector('dialog[open]')) return;
+  if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.repeat ||
+      document.querySelector('dialog[open]') || event.target.closest('select, input, textarea, [contenteditable]')) return;
+  if (event.code === 'KeyP' || (event.code === 'Space' && !event.target.closest('button, summary, a'))) {
+    event.preventDefault();
+    toggleClock();
+    return;
+  }
+  if (!/^[1-8]$/.test(event.key)) return;
   const button = toolButtons[Number(event.key) - 1];
   const focusInToolbar = tools.contains(document.activeElement);
   chooseTool(button);
   if (focusInToolbar) button.focus();
-  announce(`Выбран инструмент «${button.querySelector('.tool-name').textContent}». ${toolHints[tool]}`);
+  announce(`Выбран инструмент «${button.querySelector('.tool-name').textContent}». ${toolHint()}`);
 });
 
-for (const price of document.querySelectorAll('[data-cost]')) {
-  price.textContent = `${TOOLS[price.dataset.cost].cost} ¤`;
-}
-$('goal-progress').max = GOAL_POPULATION;
-setText('goal-target', `/ ${GOAL_POPULATION} жителей`);
-setText('map-size', `${COLS} × ${ROWS} участков`);
+$('month-progress').max = monthDuration;
 buildCellControls();
 saveGame();
 updateDashboard();

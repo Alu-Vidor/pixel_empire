@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  COLS, GOAL_POPULATION, ROWS, TOOLS, advanceMonth, applyTool,
-  createGame, getAction, getStats, getTile, restoreGame,
+  COLS, FINAL_POPULATION, GOAL_POPULATION, ROWS, TAX_RATES, TOOLS, advanceMonth, applyTool,
+  createGame, getAction, getStats, getTile, restoreGame, setTaxRate,
 } from '../src/simulation.js';
 
 function coordinates(index) {
@@ -11,6 +11,34 @@ function coordinates(index) {
 
 function hallCoordinates(game) {
   return coordinates(game.tiles.findIndex((tile) => tile.building === 'hall'));
+}
+
+const OPENING_PLAN = [
+  ['road', 0, 2], ['road', 0, 3], ['home', -1, 1], ['home', 1, 1],
+  ['home', -1, 3], ['work', 1, 2], ['work', 1, 3], ['park', -1, 2],
+];
+
+const CITY_PLAN = [
+  ['road', 0, -1], ['road', 0, -2], ['road', 1, -2], ['home', -1, -1],
+  ['home', 1, -1], ['market', 1, -3], ['clinic', 2, -2], ['work', 0, -3],
+];
+
+function buildPlan(game, plan) {
+  const [col, row] = hallCoordinates(game);
+  for (const [tool, dx, dy] of plan) {
+    const result = applyTool(game, tool, col + dx, row + dy);
+    assert.equal(result.ok, true, `Seed ${game.seed}, ${tool}: ${result.reason}`);
+    game = result.game;
+  }
+  return game;
+}
+
+function advanceMonths(game, months) {
+  for (let month = 0; month < months; month++) {
+    game = advanceMonth(game);
+    assert.ok(game.budget > 0);
+  }
+  return game;
 }
 
 test('a seed reproduces the map and different seeds generate different terrain', () => {
@@ -90,40 +118,112 @@ test('demolishing the only access road removes linked jobs until it is restored'
 });
 
 test('the opening budget and clearing support a path to the goal across different maps', () => {
-  const plan = [
-    ['road', 0, 2], ['road', 0, 3], ['home', -1, 1], ['home', 1, 1],
-    ['home', -1, 3], ['work', 1, 2], ['work', 1, 3], ['park', -1, 2],
-  ];
-
   for (let seed = 0; seed < 32; seed++) {
-    let game = createGame(seed);
-    const startingHappiness = getStats(game).happiness;
-    const [col, row] = hallCoordinates(game);
-    for (const [tool, dx, dy] of plan) {
-      const result = applyTool(game, tool, col + dx, row + dy);
-      assert.equal(result.ok, true, `Seed ${seed}, ${tool}: ${result.reason}`);
-      game = result.game;
-    }
-    assert.ok(getStats(game).happiness > startingHappiness);
-    for (let month = 0; month < 6; month++) {
-      game = advanceMonth(game);
-      assert.ok(game.budget > 0);
-    }
-    assert.ok(game.population >= GOAL_POPULATION);
+    const game = createGame(seed);
+    const opening = buildPlan(game, OPENING_PLAN);
+    assert.ok(getStats(opening).happiness > getStats(game).happiness);
+    const town = advanceMonths(opening, 7);
+    assert.ok(town.population >= GOAL_POPULATION);
+    const city = advanceMonths(buildPlan(town, CITY_PLAN), 5);
+    assert.equal(city.population, FINAL_POPULATION);
+    assert.equal(getStats(city).tier, 'city');
+    assert.equal(getStats(city).nextMilestone, null);
   }
 });
 
+test('tax rates trade treasury income for happiness and migration', () => {
+  const game = buildPlan(createGame(2026), [['home', -1, 1], ['work', 1, 1]]);
+  const low = setTaxRate(game, 'low');
+  const high = setTaxRate(game, 'high');
+  const [lowStats, normalStats, highStats] = [low, game, high].map(getStats);
+  assert.equal(normalStats.taxRate, 'normal');
+  assert.equal(setTaxRate(game, 'invalid'), game);
+  assert.equal(setTaxRate(game, 'normal'), game);
+  assert.ok(lowStats.income < normalStats.income && normalStats.income < highStats.income);
+  assert.ok(lowStats.happiness > normalStats.happiness && normalStats.happiness > highStats.happiness);
+  assert.ok(lowStats.populationChange > normalStats.populationChange &&
+    normalStats.populationChange > highStats.populationChange);
+
+  for (const [policy, stats] of [[low, lowStats], [game, normalStats], [high, highStats]]) {
+    const rate = TAX_RATES[policy.taxRate];
+    assert.deepEqual(stats.incomeBreakdown, {
+      residents: game.population * rate.residents,
+      businesses: game.population * rate.businesses,
+      markets: 0,
+    });
+    assert.deepEqual(stats.expenseBreakdown, { hall: 24, roads: 7, housing: 12, workplaces: 20, services: 0 });
+    const next = advanceMonth(policy);
+    assert.equal(next.budget - policy.budget, stats.income - stats.expenses);
+    assert.equal(next.population - policy.population, stats.populationChange);
+  }
+});
+
+test('milestones unlock new road-dependent services and survive population loss', () => {
+  const start = createGame(2026);
+  const [col, row] = hallCoordinates(start);
+  assert.equal(getStats(start).nextMilestone.unlock, 'market');
+  assert.equal(getAction(start, 'market', col + 1, row + 1).reason, 'locked');
+  assert.equal(getAction(start, 'clinic', col + 1, row + 1).reason, 'locked');
+
+  const opening = buildPlan(start, OPENING_PLAN);
+  const village = advanceMonths(opening, 3);
+  assert.equal(getStats(village).tier, 'village');
+  assert.deepEqual(getStats(village).unlocks, { market: true, clinic: false });
+  assert.equal(getStats(village).nextMilestone.unlock, 'clinic');
+  assert.equal(getAction(village, 'clinic', col + 1, row - 1).reason, 'locked');
+
+  const town = advanceMonths(village, 4);
+  assert.equal(getStats(town).tier, 'town');
+  const city = buildPlan(town, CITY_PLAN);
+  const stats = getStats(city);
+  assert.equal(stats.jobs - getStats(town).jobs, 32);
+  assert.equal(stats.incomeBreakdown.markets, 72);
+  assert.equal(stats.expenseBreakdown.services - getStats(town).expenseBreakdown.services, 56);
+  assert.ok(stats.clinicCoverage > 0);
+
+  const disconnected = applyTool(city, 'bulldoze', col + 1, row - 2).game;
+  const after = getStats(disconnected);
+  assert.equal(after.incomeBreakdown.markets, 0);
+  assert.equal(after.jobs, stats.jobs - 14);
+  assert.equal(after.clinicCoverage, 0);
+  assert.equal(after.expenseBreakdown.services, stats.expenseBreakdown.services);
+
+  const homes = city.tiles.flatMap((tile, index) => tile.building === 'home' ? [coordinates(index)] : []);
+  const downsized = homes.reduce((game, [x, y]) => applyTool(game, 'bulldoze', x, y).game, city);
+  const reduced = advanceMonths(downsized, 6);
+  const reducedStats = getStats(reduced);
+  assert.ok(reduced.population < TOOLS.market.unlockAt);
+  assert.equal(reducedStats.tier, 'town');
+  assert.deepEqual(reducedStats.unlocks, { market: true, clinic: true });
+  assert.equal(getAction(reduced, 'clinic', col + 1, row + 1).ok, true);
+});
+
+test('version two saves preserve the town and initialize tax policy and achieved milestones', () => {
+  const { taxRate, peakPopulation, ...oldGame } = advanceMonths(buildPlan(createGame(2026), OPENING_PLAN), 7);
+  const restored = restoreGame({ ...oldGame, version: 2 });
+  assert.deepEqual(restored.tiles, oldGame.tiles);
+  assert.equal(restored.month, oldGame.month);
+  assert.equal(restored.budget, oldGame.budget);
+  assert.equal(restored.population, oldGame.population);
+  assert.equal(restored.seed, oldGame.seed);
+  assert.equal(restored.taxRate, 'normal');
+  assert.equal(restored.peakPopulation, oldGame.population);
+  assert.deepEqual(getStats(restored).unlocks, { market: true, clinic: true });
+});
+
 test('saved games load without mutable references and malformed maps are rejected', () => {
-  const game = advanceMonth(createGame(2026));
+  const game = advanceMonth(setTaxRate(createGame(2026), 'high'));
   const parsed = JSON.parse(JSON.stringify(game));
   const restored = restoreGame(parsed);
   assert.deepEqual(restored, game);
   assert.notEqual(restored.tiles[0], parsed.tiles[0]);
 
   const malformed = [
-    { ...parsed, version: parsed.version - 1 },
+    { ...parsed, version: 1 },
     { ...parsed, seed: -1 },
     { ...parsed, budget: NaN },
+    { ...parsed, peakPopulation: parsed.population - 1 },
+    { ...parsed, taxRate: 'unknown' },
     { ...parsed, tiles: parsed.tiles.slice(1) },
     { ...parsed, tiles: [{ terrain: 'water', building: 'home' }, ...parsed.tiles.slice(1)] },
     { ...parsed, tiles: [{ terrain: 'grass', building: ['road'] }, ...parsed.tiles.slice(1)] },
