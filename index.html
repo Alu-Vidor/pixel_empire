@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#121618">
+  <meta name="description" content="Пиксельная градостроительная игра. Развивайте поселение на берегу реки.">
+  <title>Pixel Empire</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./src/main.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <div class="wordmark"><span class="brand-mark" data-icon="city" aria-hidden="true"></span> Pixel Empire</div>
+      <div class="time-controls">
+        <span class="calendar"><span data-icon="calendar" aria-hidden="true"></span><span id="month">Январь, год 1</span></span>
+        <button type="button" id="next-month" class="primary-button">Следующий месяц <span data-icon="chevron" aria-hidden="true"></span></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="intro" aria-labelledby="city-name">
+      <div><h1 id="city-name">Речной Порт</h1><p>Поселение на берегу реки</p></div>
+      <button type="button" class="plain-button" id="show-help"><span data-icon="help" aria-hidden="true"></span> Как играть</button>
+    </section>
+
+    <dl class="city-stats" aria-label="Показатели города">
+      <div class="stat"><span class="stat-icon amber" data-icon="coins" aria-hidden="true"></span><div><dt>Казна</dt><dd class="amber" id="budget">…</dd></div></div>
+      <div class="stat"><span class="stat-icon blue" data-icon="people" aria-hidden="true"></span><div><dt>Жители</dt><dd id="population">…</dd></div></div>
+      <div class="stat"><span class="stat-icon green" data-icon="trend" aria-hidden="true"></span><div><dt>Баланс за месяц</dt><dd class="green" id="balance">…</dd></div></div>
+      <div class="stat"><span class="stat-icon pink" data-icon="heart" aria-hidden="true"></span><div><dt>Довольство</dt><dd id="happiness">…</dd></div></div>
+    </dl>
+
+    <div class="workspace">
+      <section class="panel build-panel" aria-labelledby="build-title">
+        <header class="panel-heading"><span data-icon="tools" aria-hidden="true"></span><h2 id="build-title">Строительство</h2></header>
+        <div class="build-tools" id="build-tools" aria-label="Инструменты" role="toolbar">
+          <button type="button" class="tool" data-tool="inspect" aria-pressed="true"><span class="tool-icon blue" data-icon="inspect" aria-hidden="true"></span><span class="tool-name">Осмотр</span><kbd aria-hidden="true">1</kbd></button>
+          <button type="button" class="tool" data-tool="road" aria-pressed="false" tabindex="-1"><span class="tool-icon gray" data-icon="road" aria-hidden="true"></span><span><span class="tool-name">Дорога</span><small data-cost="road"></small></span><kbd aria-hidden="true">2</kbd></button>
+          <button type="button" class="tool" data-tool="home" aria-pressed="false" tabindex="-1"><span class="tool-icon green" data-icon="home" aria-hidden="true"></span><span><span class="tool-name">Жилой квартал</span><small data-cost="home"></small></span><kbd aria-hidden="true">3</kbd></button>
+          <button type="button" class="tool" data-tool="work" aria-pressed="false" tabindex="-1"><span class="tool-icon amber" data-icon="work" aria-hidden="true"></span><span><span class="tool-name">Промзона</span><small data-cost="work"></small></span><kbd aria-hidden="true">4</kbd></button>
+          <button type="button" class="tool" data-tool="park" aria-pressed="false" tabindex="-1"><span class="tool-icon mint" data-icon="tree" aria-hidden="true"></span><span><span class="tool-name">Парк</span><small data-cost="park"></small></span><kbd aria-hidden="true">5</kbd></button>
+          <button type="button" class="tool" data-tool="bulldoze" aria-pressed="false" tabindex="-1"><span class="tool-icon pink" data-icon="bulldoze" aria-hidden="true"></span><span class="tool-name">Снос</span><kbd aria-hidden="true">6</kbd></button>
+        </div>
+        <p id="tool-hint" class="tool-hint">Выберите клетку, чтобы осмотреть участок.</p>
+      </section>
+
+      <section class="panel map-panel" aria-labelledby="map-title">
+        <header class="panel-heading map-header">
+          <span data-icon="map" aria-hidden="true"></span><h2 id="map-title">Карта города</h2>
+          <div class="layer-buttons" role="group" aria-label="Слой карты">
+            <button type="button" data-layer="terrain" aria-pressed="true">Местность</button>
+            <button type="button" data-layer="zones" aria-pressed="false">Зоны</button>
+          </div>
+        </header>
+        <div class="map-stage">
+          <div class="map-surface">
+            <canvas id="city-map" width="448" height="320" aria-hidden="true"></canvas>
+            <div id="map-cells" class="map-cells" role="group" aria-label="Участки города" aria-describedby="map-instructions"></div>
+            <noscript><p class="no-script">Включите JavaScript, чтобы играть.</p></noscript>
+          </div>
+        </div>
+        <p id="map-instructions" class="visually-hidden">Стрелки перемещают фокус по карте. Enter или пробел применяют выбранный инструмент.</p>
+        <footer class="map-footer"><span id="map-size"></span><button type="button" id="undo" class="plain-button undo-button" disabled><span data-icon="undo" aria-hidden="true"></span> Отменить ход</button></footer>
+      </section>
+
+      <aside class="sidebar" aria-label="Состояние города">
+        <section class="panel goal-panel" aria-labelledby="goal-title">
+          <header class="panel-heading"><span data-icon="flag" aria-hidden="true"></span><h2 id="goal-title">Цель поселения</h2></header>
+          <div class="goal-content">
+            <p id="goal-description">Увеличьте население города.</p>
+            <div class="goal-numbers"><strong id="goal-current">…</strong><span id="goal-target"></span></div>
+            <progress id="goal-progress" aria-labelledby="goal-title" value="0"></progress>
+          </div>
+        </section>
+        <section class="panel district-panel" aria-labelledby="district-title">
+          <header class="panel-heading"><span data-icon="city" aria-hidden="true"></span><h2 id="district-title">Инфраструктура</h2></header>
+          <dl class="district-list">
+            <div><dt><span class="green" data-icon="home" aria-hidden="true"></span> Места в домах</dt><dd id="housing">…</dd></div>
+            <div><dt><span class="amber" data-icon="work" aria-hidden="true"></span> Рабочие места</dt><dd id="jobs">…</dd></div>
+            <div><dt><span class="gray" data-icon="road" aria-hidden="true"></span> Дороги</dt><dd id="roads">…</dd></div>
+          </dl>
+        </section>
+        <section class="panel tile-panel" aria-labelledby="tile-title">
+          <header class="panel-heading"><span data-icon="inspect" aria-hidden="true"></span><h2 id="tile-title">Участок</h2><span class="tile-coordinate" id="tile-coordinate"></span></header>
+          <div class="tile-content"><strong id="tile-name">Выберите клетку</strong><p id="tile-detail">Здесь появятся сведения об участке.</p></div>
+        </section>
+      </aside>
+    </div>
+
+    <footer class="game-footer">
+      <p id="game-status" role="status">Город готов к строительству.</p>
+      <div><span id="save-state">Автосохранение</span><button type="button" id="show-reset" class="plain-button">Начать заново</button></div>
+    </footer>
+  </main>
+
+  <dialog id="help-dialog" aria-labelledby="help-title">
+    <h2 id="help-title">Как играть</h2>
+    <ol>
+      <li>Ратуша даёт первые места для жилья и работы. Проложите от неё дороги к свободным участкам.</li>
+      <li>Выберите инструмент и нажмите на участок карты. Кварталам, промзонам и паркам нужна дорога в соседней клетке.</li>
+      <li>Стройте жильё и создавайте рабочие места. Парки возле домов повышают довольство жителей.</li>
+      <li>Нажмите «Следующий месяц», чтобы начислить доходы, оплатить содержание города и принять новых жителей.</li>
+    </ol>
+    <p>Клавиши от 1 до 6 выбирают инструмент. Стрелки перемещают выделение по карте, Enter применяет инструмент.</p>
+    <form method="dialog"><button type="submit" class="primary-button">К карте</button></form>
+  </dialog>
+
+  <dialog id="reset-dialog" aria-labelledby="reset-title">
+    <h2 id="reset-title">Начать новую игру?</h2>
+    <p>Будет сгенерирована новая карта с ратушей. Текущее сохранение будет заменено.</p>
+    <form method="dialog"><button type="submit" value="cancel" class="plain-button" autofocus>Отмена</button><button type="submit" value="reset" class="primary-button">Начать заново</button></form>
+  </dialog>
+</body>
+</html>
